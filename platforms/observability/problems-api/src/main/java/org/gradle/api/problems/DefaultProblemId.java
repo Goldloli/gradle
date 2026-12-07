@@ -14,24 +14,28 @@
  * limitations under the License.
  */
 
-package org.gradle.api.problems.internal;
+package org.gradle.api.problems;
 
 import com.google.common.base.Objects;
-import org.gradle.api.problems.ProblemGroup;
-import org.gradle.api.problems.ProblemId;
+import org.gradle.api.problems.internal.ProblemGroupInternal;
+import org.gradle.api.problems.internal.ProblemIdInternal;
 import org.gradle.util.internal.TextUtil;
 import org.jspecify.annotations.Nullable;
 
 import java.io.Serializable;
 
-public class DefaultProblemId extends ProblemId implements Serializable {
+/**
+ * The only implementation of {@link ProblemId}.
+ * <p>
+ * Gradle's own code creates it through {@link org.gradle.api.problems.internal.ProblemIdentityFactory}.
+ */
+final class DefaultProblemId extends ProblemId implements ProblemIdInternal, Serializable {
 
     private final String name;
     private final String displayName;
     private final ProblemGroup parent;
 
-    @SuppressWarnings("deprecation") // only Gradle may subclass
-    public DefaultProblemId(String name, String displayName, ProblemGroup parent) {
+    DefaultProblemId(String name, String displayName, ProblemGroup parent) {
         validateFields(name, displayName, parent);
         this.name = TextUtil.replaceLineSeparatorsOf(name, "");
         this.displayName = TextUtil.replaceLineSeparatorsOf(displayName, "");
@@ -56,19 +60,8 @@ public class DefaultProblemId extends ProblemId implements Serializable {
     }
 
     @Override
-    @Deprecated
-    public String getDisplayName() {
-        LegacyProblemIdentityUsage.used(LegacyProblemIdentityUsage.Usage.ID_DISPLAY_NAME);
+    public String getDisplayNameInternal() {
         return displayName;
-    }
-
-    /**
-     * Returns the display name of {@code id} without emitting a deprecation warning.
-     * A foreign id is asked through the public method, which is the plugin's own code.
-     */
-    @SuppressWarnings("deprecation") // a foreign id keeps its display name until Gradle 10
-    public static String displayNameOf(ProblemId id) {
-        return id instanceof DefaultProblemId ? ((DefaultProblemId) id).displayName : id.getDisplayName();
     }
 
     @Override

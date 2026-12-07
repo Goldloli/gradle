@@ -14,48 +14,31 @@
  * limitations under the License.
  */
 
-package org.gradle.api.problems.internal;
+package org.gradle.api.problems;
 
-import org.gradle.api.Incubating;
-import org.gradle.api.problems.ProblemGroup;
+import org.gradle.api.problems.internal.ProblemGroupInternal;
 import org.gradle.util.internal.TextUtil;
 import org.jspecify.annotations.Nullable;
 
 import java.io.Serializable;
 
-
-@Incubating
-public class DefaultProblemGroup extends ProblemGroup implements ProblemGroupInternal, Serializable {
+/**
+ * A group outside the predefined hierarchy, as the deprecated {@code ProblemGroup.create} methods produce it.
+ * <p>
+ * Gradle's own code creates it through {@link org.gradle.api.problems.internal.ProblemIdentityFactory}.
+ */
+final class DefaultProblemGroup extends ProblemGroup implements ProblemGroupInternal, Serializable {
 
     private final String name;
     private final String displayName;
     @Nullable
     private final ProblemGroupInternal parent;
 
-    public DefaultProblemGroup(String groupId, String displayName) {
-        this(groupId, displayName, null);
-    }
-
-    @SuppressWarnings("deprecation") // only Gradle may subclass
-    public DefaultProblemGroup(String name, String displayName, @Nullable ProblemGroup parent) {
+    DefaultProblemGroup(String name, String displayName, @Nullable ProblemGroup parent) {
         validateFields(name, displayName);
         this.name = TextUtil.replaceLineSeparatorsOf(name, "");
         this.displayName = TextUtil.replaceLineSeparatorsOf(displayName, "");
-        // a foreign parent chain is copied here, so that every Gradle-owned group has a Gradle-owned parent chain
-        this.parent = parent == null ? null : ProblemGroupInternal.of(owned(parent));
-    }
-
-    /**
-     * Returns a Gradle-owned group equal to {@code group}: the group itself if it is Gradle-owned, otherwise a copy of it and
-     * of its parent chain. Gradle-owned groups keep their description, their identity and their serialized form; foreign
-     * implementations are copied so that only known, serializable types are stored and reported.
-     */
-    public static ProblemGroup owned(ProblemGroup group) {
-        if (group instanceof ProblemGroupInternal) {
-            return group;
-        }
-        // the constructor copies the parent chain
-        return new DefaultProblemGroup(group.getName(), ProblemGroupInternal.displayNameOf(group), ProblemGroupInternal.parentOf(group));
+        this.parent = parent == null ? null : ProblemGroupInternal.of(parent);
     }
 
     private static void validateFields(String name, String displayName) {
@@ -73,24 +56,8 @@ public class DefaultProblemGroup extends ProblemGroup implements ProblemGroupInt
     }
 
     @Override
-    @Deprecated
-    public String getDisplayName() {
-        LegacyProblemIdentityUsage.used(LegacyProblemIdentityUsage.Usage.GROUP_DISPLAY_NAME);
-        return displayName;
-    }
-
-    @Override
     public String getDisplayNameInternal() {
         return displayName;
-    }
-
-    @Nullable
-    @Override
-    @Deprecated
-    public ProblemGroup getParent() {
-        LegacyProblemIdentityUsage.used(LegacyProblemIdentityUsage.Usage.GROUP_PARENT);
-        // every Gradle-owned implementation extends ProblemGroup
-        return (ProblemGroup) parent;
     }
 
     @Nullable

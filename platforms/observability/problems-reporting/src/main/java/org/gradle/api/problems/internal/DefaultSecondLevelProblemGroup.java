@@ -16,7 +16,6 @@
 
 package org.gradle.api.problems.internal;
 
-import org.gradle.api.problems.ProblemGroup;
 import org.gradle.api.problems.ProblemId;
 import org.gradle.api.problems.SecondLevelProblemGroup;
 import org.gradle.api.problems.ThirdLevelProblemGroup;
@@ -56,13 +55,6 @@ final class DefaultSecondLevelProblemGroup extends SecondLevelProblemGroup imple
     }
 
     @Override
-    @Deprecated
-    public String getDisplayName() {
-        LegacyProblemIdentityUsage.used(LegacyProblemIdentityUsage.Usage.GROUP_DISPLAY_NAME);
-        return getDisplayNameInternal();
-    }
-
-    @Override
     public String getDisplayNameInternal() {
         return name;
     }
@@ -71,14 +63,6 @@ final class DefaultSecondLevelProblemGroup extends SecondLevelProblemGroup imple
     @Nullable
     public String getDescription() {
         return description;
-    }
-
-    @Override
-    @Deprecated
-    public ProblemGroup getParent() {
-        LegacyProblemIdentityUsage.used(LegacyProblemIdentityUsage.Usage.GROUP_PARENT);
-        // every Gradle-owned implementation extends ProblemGroup
-        return (ProblemGroup) parent;
     }
 
     @Override
@@ -94,7 +78,7 @@ final class DefaultSecondLevelProblemGroup extends SecondLevelProblemGroup imple
     @Override
     public ProblemId problemId(String name) {
         String validated = ProblemNames.validateProblemName(name);
-        return new DefaultProblemId(validated, validated, this);
+        return ProblemIdentityFactory.problemId(validated, validated, this);
     }
 
     @Override

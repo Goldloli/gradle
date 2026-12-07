@@ -56,10 +56,10 @@ class ProblemIdAndProblemGroupTest extends Specification {
 
         then:
         id.name == 'idName'
-        id.displayName == 'idDisplayName'
+        id.displayNameInternal == 'idDisplayName'
         id.group.name == 'subGroupName'
-        id.group.displayName == 'subGroupDisplayName'
-        id.group.parent.name == 'rootGroupName'
-        id.group.parent.displayName == 'rootGroupDisplayName'
+        id.group.displayNameInternal == 'subGroupDisplayName'
+        id.group.parentInternal.name == 'rootGroupName'
+        id.group.parentInternal.displayNameInternal == 'rootGroupDisplayName'
     }
 }
