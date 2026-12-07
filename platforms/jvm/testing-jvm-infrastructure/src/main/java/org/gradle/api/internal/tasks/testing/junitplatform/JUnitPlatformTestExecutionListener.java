@@ -44,6 +44,7 @@ import org.gradle.api.internal.tasks.testing.source.DefaultMethodSource;
 import org.gradle.api.internal.tasks.testing.source.DefaultNoSource;
 import org.gradle.api.internal.tasks.testing.source.DefaultOtherSource;
 import org.gradle.api.tasks.testing.TestFailure;
+import org.gradle.api.tasks.testing.TestMetadataEvent;
 import org.gradle.api.tasks.testing.TestResult.ResultType;
 import org.gradle.api.tasks.testing.source.FilePosition;
 import org.gradle.api.tasks.testing.source.TestSource;
@@ -144,6 +145,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
     }
 
     private final ConcurrentMap<String, TestDescriptorInternal> descriptorsByUniqueId = new ConcurrentHashMap<>();
+    private final Set<String> runningUniqueIds = ConcurrentHashMap.newKeySet();
     private final Set<Throwable> fatalExceptions = ConcurrentHashMap.newKeySet();
     private final TestResultProcessor resultProcessor;
     private final Clock clock;
@@ -151,7 +153,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
     private final Collection<Path> testDefinitionDirs;
 
     @Nullable
-    private TestPlan currentTestPlan;
+    private volatile TestPlan currentTestPlan;
 
     public JUnitPlatformTestExecutionListener(TestResultProcessor resultProcessor, Clock clock, IdGenerator<?> idGenerator, Collection<Path> testDefinitionDirs) {
         this.resultProcessor = resultProcessor;
@@ -173,18 +175,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
 
     @Override
     public void reportingEntryPublished(TestIdentifier testIdentifier, ReportEntry entry) {
-        // JUnit Platform will emit ReportEntry before a test starts if the ReportEntry is published from the class constructor.
-        if (wasStarted(testIdentifier)) {
-            resultProcessor.published(getId(testIdentifier), new DefaultTestKeyValueDataEvent(convertToInstant(entry.getTimestamp()), entry.getKeyValuePairs()));
-        } else {
-            // The test has not started yet, so see if we can find a close ancestor and associate the ReportEntry with it
-            Object closestStartedAncestor = getIdOfClosestStartedAncestor(testIdentifier);
-            if (closestStartedAncestor != null) {
-                resultProcessor.published(closestStartedAncestor, new DefaultTestKeyValueDataEvent(convertToInstant(entry.getTimestamp()), entry.getKeyValuePairs()));
-            }
-            // otherwise, we don't know what to associate this ReportEntry with
-            LOGGER.debug("report entry published for unknown test identifier {}", testIdentifier);
-        }
+        publish(testIdentifier, new DefaultTestKeyValueDataEvent(convertToInstant(entry.getTimestamp()), entry.getKeyValuePairs()));
     }
 
     private static Instant convertToInstant(LocalDateTime dateTime) {
@@ -195,18 +186,47 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
     public void fileEntryPublished(TestIdentifier testIdentifier, FileEntry entry) {
         // media type can be null if the file is a directory
         String mediaType = entry.getMediaType().orElse(null);
+        publish(testIdentifier, new DefaultTestFileAttachmentDataEvent(convertToInstant(entry.getTimestamp()), entry.getPath().toAbsolutePath(), mediaType));
+    }
 
-        // JUnit Platform will emit FileEntry before a test starts if the FileEntry is published from the class constructor.
-        if (wasStarted(testIdentifier)) {
-            resultProcessor.published(getId(testIdentifier), new DefaultTestFileAttachmentDataEvent(convertToInstant(entry.getTimestamp()), entry.getPath().toAbsolutePath(), mediaType));
-        } else {
-            // The test has not started yet, so see if we can find a close ancestor and associate the FileEntry with it
-            Object closestStartedAncestor = getIdOfClosestStartedAncestor(testIdentifier);
-            if (closestStartedAncestor != null) {
-                resultProcessor.published(closestStartedAncestor, new DefaultTestFileAttachmentDataEvent(convertToInstant(entry.getTimestamp()), entry.getPath().toAbsolutePath(), mediaType));
-            }
-            // otherwise, we don't know what to associate this FileEntry with
+    private void publish(TestIdentifier testIdentifier, TestMetadataEvent event) {
+        TestDescriptorInternal descriptor = getRunningDescriptor(testIdentifier);
+        if (descriptor != null) {
+            resultProcessor.published(descriptor.getId(), event);
+            return;
         }
+        // Entries published before a test starts (e.g. from a Jupiter test class constructor) or after it finishes go
+        // to the closest running ancestor, usually the class
+        TestDescriptorInternal closestStartedAncestor = findClosestStartedAncestor(testIdentifier);
+        if (closestStartedAncestor != null) {
+            resultProcessor.published(closestStartedAncestor.getId(), event);
+        } else {
+            LOGGER.info("Ignoring report entry published for '{}' as neither it nor any of its ancestors were running: {}", testIdentifier.getDisplayName(), event);
+        }
+    }
+
+    @Nullable
+    private TestDescriptorInternal findClosestStartedAncestor(TestIdentifier testIdentifier) {
+        // An engine thread can publish while testPlanExecutionFinished clears the plan, so read it once
+        TestPlan testPlan = currentTestPlan;
+        if (testPlan == null) {
+            return null;
+        }
+        Optional<TestIdentifier> ancestor = testPlan.getParent(testIdentifier);
+        while (ancestor.isPresent()) {
+            TestDescriptorInternal descriptor = getRunningDescriptor(ancestor.get());
+            if (descriptor != null) {
+                return descriptor;
+            }
+            ancestor = testPlan.getParent(ancestor.get());
+        }
+        return null;
+    }
+
+    @Nullable
+    private TestDescriptorInternal getRunningDescriptor(TestIdentifier testIdentifier) {
+        String uniqueId = testIdentifier.getUniqueId();
+        return runningUniqueIds.contains(uniqueId) ? descriptorsByUniqueId.get(uniqueId) : null;
     }
 
     @Override
@@ -218,6 +238,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
     public void testPlanExecutionFinished(TestPlan testPlan) {
         this.currentTestPlan = null;
         this.descriptorsByUniqueId.clear();
+        this.runningUniqueIds.clear();
     }
 
     @Override
@@ -267,6 +288,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
             }
         }
         if (wasStarted(testIdentifier)) {
+            runningUniqueIds.remove(testIdentifier.getUniqueId());
             resultProcessor.completed(getId(testIdentifier), completeEvent());
         }
     }
@@ -282,6 +304,8 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
         if (wasNotAlreadyStarted) {
             TestDescriptorInternal descriptor = descriptorsByUniqueId.get(testIdentifier.getUniqueId());
             resultProcessor.started(descriptor, startEvent(testIdentifier));
+            // Added after dispatching started so an entry published from another thread can't reach the test before it
+            runningUniqueIds.add(testIdentifier.getUniqueId());
         }
     }
 
@@ -290,6 +314,7 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
         currentTestPlan.getChildren(testIdentifier).stream()
             .filter(child -> !wasStarted(child))
             .forEach(this::executionSkipped);
+        runningUniqueIds.remove(testIdentifier.getUniqueId());
         if (testIdentifier.isTest()) {
             resultProcessor.completed(getId(testIdentifier), completeEvent(SKIPPED));
         } else if (hasClassSource(testIdentifier)) {
@@ -316,13 +341,6 @@ public class JUnitPlatformTestExecutionListener implements TestExecutionListener
             return startEvent((Object) null);
         }
         return startEvent(closestStartedAncestor.getId());
-    }
-
-    @Nullable
-    private Object getIdOfClosestStartedAncestor(TestIdentifier testIdentifier) {
-        return getClosestStartedAncestor(testIdentifier)
-            .map(TestDescriptorInternal::getId)
-            .orElse(null);
     }
 
     private Optional<TestDescriptorInternal> getClosestStartedAncestor(TestIdentifier testIdentifier) {
